@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# hpdoc — AI System & Root Doctor for Termux / Android Root
+# Collects a concise root health snapshot and sends it to `agy -p` for technical analysis.
+
+set -u
+
+RAW_ONLY=0
+case "${1:-}" in
+    --raw|--no-ai)
+        RAW_ONLY=1
+        ;;
+    -h|--help)
+        cat <<'EOF'
+Usage: hpdoc [OPTIONS]
+
+Options:
+  --raw, --no-ai   Tampilkan snapshot sistem saja tanpa mengirim ke agy AI
+  -h, --help       Tampilkan bantuan ini
+EOF
+        exit 0
+        ;;
+esac
+
+run_root() {
+    local cmd="$1"
+    if [[ "$(id -u)" -eq 0 ]]; then
+        timeout 5 sh -c "$cmd" 2>/dev/null
+    elif command -v su >/dev/null 2>&1; then
+        timeout 5 su -c "$cmd" 2>/dev/null
+    else
+        return 127
+    fi
+}
+
+KERNEL="$(uname -r 2>/dev/null || echo "(gagal membaca uname -r)")"
+UPTIME="$(uptime -p 2>/dev/null || uptime 2>/dev/null || echo "(gagal membaca uptime)")"
+if SELINUX="$(run_root "getenforce")" && [[ -n "$SELINUX" ]]; then
+    :
+else
+    SELINUX="(root/su tidak tersedia atau ditolak)"
+fi
+
+if MODULES_RAW="$(run_root '
+    if [ -d /data/adb/modules ]; then
+        found=0
+        for d in /data/adb/modules/*; do
+            [ -d "$d" ] || continue
+            found=1
+            name=$(basename "$d")
+            if [ -e "$d/disable" ]; then
+                echo "- $name [disabled]"
+            elif [ -e "$d/remove" ]; then
+                echo "- $name [pending-remove]"
+            else
+                echo "- $name [active]"
+            fi
+        done
+        [ "$found" -eq 1 ] || echo "(tidak ada modul terpasang)"
+    else
+        echo "(direktori /data/adb/modules tidak ditemukan)"
+    fi
+')" && [[ -n "$MODULES_RAW" ]]; then
+    MODULES="$MODULES_RAW"
+else
+    MODULES="(gagal membaca /data/adb/modules — root/su tidak tersedia atau ditolak)"
+fi
+
+BATTERY=""
+if BAT_DUMP="$(run_root "dumpsys battery")" && [[ -n "$BAT_DUMP" ]]; then
+    BATTERY="$(printf '%s\n' "$BAT_DUMP" | grep -E 'AC powered|USB powered|Wireless powered|status:|health:|level:|scale:|voltage:|temperature:' | sed 's/^[[:space:]]*//')"
+fi
+if [[ -z "$BATTERY" ]] && command -v termux-battery-status >/dev/null 2>&1; then
+    if BAT_API="$(timeout 2 termux-battery-status 2>/dev/null)" && [[ -n "$BAT_API" ]]; then
+        BATTERY="$BAT_API"
+    fi
+fi
+if [[ -z "$BATTERY" ]]; then
+    if BAT_SYS="$(run_root '
+        cap=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)
+        st=$(cat /sys/class/power_supply/battery/status 2>/dev/null)
+        tmp=$(cat /sys/class/power_supply/battery/temp 2>/dev/null)
+        if [ -n "$cap$st$tmp" ]; then
+            echo "level: ${cap:-?}% | status: ${st:-?} | temp_raw: ${tmp:-?}"
+        fi
+    ')" && [[ -n "$BAT_SYS" ]]; then
+        BATTERY="$BAT_SYS"
+    else
+        BATTERY="(info baterai/suhu tidak tersedia)"
+    fi
+fi
+
+if DMESG_RAW="$(run_root "dmesg")" && [[ -n "$DMESG_RAW" ]]; then
+    DMESG_ERRS="$(printf '%s\n' "$DMESG_RAW" | grep -iE 'error|fail|warn|panic|oops|segfault|avc: denied' | tail -n 30 || true)"
+    if [[ -z "$DMESG_ERRS" ]]; then
+        DMESG_ERRS="(tidak ada baris error/fail/warn/panic di dmesg)"
+    fi
+else
+    DMESG_ERRS="(gagal membaca dmesg — root/su tidak tersedia atau ditolak)"
+fi
+
+SNAPSHOT="$(cat <<EOF
+=== SYSTEM & ROOT SNAPSHOT ===
+Kernel  : ${KERNEL}
+Uptime  : ${UPTIME}
+SELinux : ${SELINUX}
+
+--- /data/adb/modules ---
+${MODULES}
+
+--- Battery & Thermal ---
+${BATTERY}
+
+--- dmesg (30 baris terakhir error/fail/warn/panic) ---
+${DMESG_ERRS}
+EOF
+)"
+
+if [[ "$RAW_ONLY" -eq 1 ]]; then
+    printf '%s\n' "$SNAPSHOT"
+    exit 0
+fi
+
+printf '%s\n\n' "$SNAPSHOT"
+
+if ! command -v agy >/dev/null 2>&1; then
+    echo "[hpdoc] 'agy' tidak ditemukan di PATH; menampilkan snapshot saja." >&2
+    exit 1
+fi
+
+echo "=== ANALISIS AGY AI ==="
+PROMPT="Analisis kondisi HP Android root ini, sebutkan jika ada anomali/konflik modul/error kernel secara singkat dan teknis."
+if ! agy -p "${PROMPT}"$'\n\n'"${SNAPSHOT}"; then
+    echo "[hpdoc] Gagal menjalankan analisis agy. Snapshot di atas tetap valid." >&2
+    exit 1
+fi

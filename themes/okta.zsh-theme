@@ -1,5 +1,20 @@
-# OKTA Modern 2-Line Pill Theme for Zsh + FiraCode Nerd Font (Termux optimized)
+# OKTA Modern 2-Line Pill Theme for Zsh + Nerd Font (Termux, Arch, Linux & macOS)
 setopt PROMPT_SUBST
+
+# Auto-detect platform glyph once at theme load
+__okta_detect_icon() {
+    if [[ -n "${TERMUX_VERSION:-}" || "${PREFIX:-}" == *"com.termux"* ]]; then
+        printf ''
+    elif [[ -f /etc/arch-release ]]; then
+        printf '󰣇'
+    elif [[ "$(uname -s)" == "Darwin" ]]; then
+        printf ''
+    else
+        printf ''
+    fi
+}
+__OKTA_ICON="$(__okta_detect_icon)"
+__OKTA_LABEL="${OKTA_PROMPT_USER:-okta}"
 
 # Track command start time to show duration for commands >= 2s
 __okta_preexec() {
@@ -70,7 +85,7 @@ __okta_precmd() {
     fi
 
     # Line 1: ╭─ [ user pill ]─[ path pill ]─[ git pill ]
-    local p_user="%F{39}%K{39}%B%F{232}  okta %b%k%F{39}%f"
+    local p_user="%F{39}%K{39}%B%F{232} ${__OKTA_ICON} ${__OKTA_LABEL} %b%k%F{39}%f"
     local p_dir="%F{237}%K{237}%B%F{87}  %3~ %b%k%F{237}%f"
 
     PROMPT="%F{238}╭─%f${p_user}%F{238}─%f${p_dir}${git_seg}${venv_seg}

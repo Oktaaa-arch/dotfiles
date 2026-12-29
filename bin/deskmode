@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# deskmode — Portable 3-panel tmux status dashboard (Termux, Linux & macOS)
+# Layout:
+#   Top          : tty-clock -c -C 6 -t
+#   Bottom-left  : btop (fallback to top)
+#   Bottom-right : cava (fallback to fastfetch if no audio source)
+
+set -u
+
+SESSION="desk"
+WIN="dashboard"
+NO_ATTACH=0
+
+case "${1:-}" in
+    --detach|-d)
+        NO_ATTACH=1
+        ;;
+    -h|--help)
+        cat <<'EOF'
+Usage: deskmode [OPTIONS]
+
+Options:
+  -d, --detach   Buat sesi tmux `desk` tanpa langsung attach
+  -h, --help     Tampilkan bantuan ini
+EOF
+        exit 0
+        ;;
+esac
+
+if ! command -v tmux >/dev/null 2>&1; then
+    echo "[deskmode] tmux belum terpasang." >&2
+    exit 1
+fi
+
+attach_session() {
+    [[ "$NO_ATTACH" -eq 1 ]] && return 0
+    if [[ -n "${TMUX:-}" ]]; then
+        exec tmux switch-client -t "$SESSION"
+    else
+        exec tmux attach-session -t "$SESSION"
+    fi
+}
+
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+    attach_session
+    exit 0
+fi
+
+tmux new-session -d -s "$SESSION" -n "$WIN"
+tmux set-option -t "$SESSION" mouse on >/dev/null
+
+# Split vertically: top ~32%, bottom row ~68%
+tmux split-window -v -p 68 -t "$SESSION:$WIN.0"
+# Split bottom row horizontally: 50% / 50%
+tmux split-window -h -p 50 -t "$SESSION:$WIN.1"
+
+# Top pane: digital clock
+tmux send-keys -t "$SESSION:$WIN.0" 'command -v tty-clock >/dev/null 2>&1 && tty-clock -c -C 6 -t || watch -n 1 date' C-m
+
+# Bottom-left pane: btop (via su on Termux, direct on Linux/macOS; fallback to top)
+TERM_VAL="${TERM:-xterm-256color}"
+if [[ -n "${TERMUX_VERSION:-}" || "${PREFIX:-}" == *"com.termux"* ]]; then
+    BTOP_CMD="if command -v su >/dev/null 2>&1; then su -c 'TERM=${TERM_VAL} HOME=${HOME} PATH=${PATH} ${PREFIX}/bin/btop' || top; else btop || top; fi"
+else
+    BTOP_CMD="command -v btop >/dev/null 2>&1 && btop || top"
+fi
+tmux send-keys -t "$SESSION:$WIN.1" "$BTOP_CMD" C-m
+
+# Bottom-right pane: cava (fallback to fastfetch if unavailable/fails)
+CAVA_CMD='cava || { clear; fastfetch; printf "\n[cava: tidak ada audio source -> fallback ke fastfetch]\n"; exec zsh; }'
+tmux send-keys -t "$SESSION:$WIN.2" "$CAVA_CMD" C-m
+
+tmux select-pane -t "$SESSION:$WIN.1"
+attach_session

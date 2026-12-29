@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Colorful animated Logo + Fastfetch side-by-side startup banner for Termux."""
+"""Colorful animated Logo + Fastfetch side-by-side startup banner (Termux, Linux & macOS)."""
 
 import os
+import platform
 import random
 import re
 import shutil
@@ -14,6 +15,20 @@ RESET = f"{ESC}[0m"
 CLEAR_LINE = f"{ESC}[2K"
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 
+
+def detect_env_title() -> str:
+    if os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", ""):
+        return "» OKTA · TERMUX SHELL «"
+    if os.path.exists("/etc/arch-release"):
+        return "» OKTA · ARCH SHELL «"
+    sys_name = platform.system().upper()
+    if sys_name == "DARWIN":
+        return "» OKTA · MACOS SHELL «"
+    return "» OKTA · LINUX SHELL «"
+
+
+ENV_SUBTITLE = detect_env_title().center(35)
+
 LOGO_LINES = [
     "  ██████╗ ██╗  ██╗████████╗ █████╗ ",
     " ██╔═══██╗██║ ██╔╝╚══██╔══╝██╔══██╗",
@@ -22,7 +37,7 @@ LOGO_LINES = [
     " ╚██████╔╝██║  ██╗   ██║   ██║  ██║",
     "  ╚═════╝ ╚═╝  ╚═╝   ╚═╝   ╚═╝  ╚═╝",
     "  ──────────────────────────────── ",
-    "      » OKTA · TERMUX SHELL «      ",
+    ENV_SUBTITLE,
 ]
 
 COMPACT_LOGO = [
@@ -36,7 +51,7 @@ COMPACT_LOGO = [
     " ╚══════╝ ",
 ]
 
-# Full-spectrum vibrant neon rainbow gradient (Red -> Orange -> Yellow -> Green -> Cyan -> Blue -> Purple -> Pink)
+# Full-spectrum vibrant neon rainbow gradient
 RAINBOW = [
     "38;5;196",  # Red
     "38;5;208",  # Orange
@@ -51,7 +66,7 @@ RAINBOW = [
 ]
 
 NOISE = "#@$%&*+=?/:;"
-BUDGET = 0.45  # Total animation duration in seconds (snappy & smooth)
+BUDGET = 0.45
 
 
 def colorize_horizontal_rainbow(text: str, shift: int = 0) -> str:
@@ -128,7 +143,6 @@ def get_fastfetch_lines() -> list[str]:
         shell_label = detect_shell_label()
         fixed = []
         for idx, line in enumerate(lines):
-            # Upgrade the separator bar (line 2) to a full horizontal rainbow bar
             plain = ANSI_RE.sub("", line).strip()
             if idx == 1 and plain and set(plain) <= {"━", "─", "-"}:
                 line = colorize_horizontal_rainbow("━" * max(len(plain), 14), shift=0)
@@ -141,8 +155,9 @@ def get_fastfetch_lines() -> list[str]:
             fixed.append(line)
         return fixed
     except Exception:
+        host = platform.node() or "shell"
         return [
-            f"{ESC}[1;38;5;204mokta{ESC}[1;38;5;226m@{ESC}[1;38;5;51mtermux{RESET}",
+            f"{ESC}[1;38;5;204mokta{ESC}[1;38;5;226m@{ESC}[1;38;5;51m{host}{RESET}",
             colorize_horizontal_rainbow("━━━━━━━━━━━━━━"),
             f"{ESC}[1;38;5;118mShell{ESC}[0m {ESC}[38;5;226m❯{ESC}[0m {ESC}[38;5;156m{detect_shell_label()}{RESET}",
         ]
@@ -167,7 +182,6 @@ def build_rows(cols: int) -> list[tuple[int, str, str, str]]:
         fi = i - ff_offset
         l_raw = logo[li] if 0 <= li < len(logo) else ""
         l_pad = l_raw.ljust(logo_w)
-        # Diagonal rainbow effect across logo lines (horizontal gradient shifted per row)
         l_colored = colorize_horizontal_rainbow(l_pad, shift=i) if l_raw.strip() else l_pad
         f_raw = ff_lines[fi] if 0 <= fi < len(ff_lines) else ""
         f_fit = truncate_ansi(f_raw, info_budget) if f_raw else ""
@@ -204,7 +218,6 @@ def render_animated(rows: list[tuple[int, str, str, str]]) -> None:
                 )
                 flush()
                 time.sleep(step_delay)
-            # Final vibrant rainbow logo + multicolored fastfetch row
             write(f"\r{CLEAR_LINE}{l_colored}  {f_fit}\n")
             flush()
             time.sleep(step_delay * 0.55)

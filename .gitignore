@@ -1,0 +1,12 @@
+*.bak
+*.log
+*.swp
+*~
+.DS_Store
+.env
+.env.*
+*.secret
+*.key
+*.pem
+.zsh_history
+.bash_history
